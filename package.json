@@ -1,0 +1,56 @@
+{
+  "name": "smartwork-electron",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "set ELECTRON_RUN_AS_NODE=&& ..\\node_modules\\electron\\dist\\electron.exe .",
+    "prepare:embedded": "node ..\\scripts\\prepare-embedded-frontend.js",
+    "build": "npm run prepare:embedded && node ..\\scripts\\ensure-electron-deps.js && npx --yes electron-builder@24.13.3",
+    "build:unpacked": "npm run prepare:embedded && node ..\\scripts\\ensure-electron-deps.js && npx --yes electron-builder@24.13.3 --dir",
+    "lint": "echo \"no lint configured for electron\""
+  },
+  "devDependencies": {
+    "7zip-bin": "^5.2.0",
+    "electron": "39.2.6",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.smartwork.desktop",
+    "productName": "SmartWork",
+    "icon": "build/icon.ico",
+    "asar": false,
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "fallback.html",
+      "package.json",
+      "sound.wav",
+      "favicon.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "embedded-frontend",
+        "to": "embedded-frontend",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ]
+  },
+  "dependencies": {
+    "play-sound": "^1.1.6"
+  }
+}
