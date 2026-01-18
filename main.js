@@ -9,12 +9,18 @@ if (process.stderr) {
 const { app, BrowserWindow, shell, ipcMain, nativeImage, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { spawn } = require('child_process');
-const http = require('http');
-const https = require('https');
 
-const FRONTEND_URL = 'http://localhost:3000';
-const API_BASE = process.env.API_BASE || process.env.BACKEND_URL || 'http://localhost:4000';
+// Allow insecure certificates and bypass security checks
+// This allows connections to servers with self-signed or invalid certificates
+app.commandLine.appendSwitch('ignore-certificate-errors');
+app.commandLine.appendSwitch('ignore-ssl-errors');
+app.commandLine.appendSwitch('disable-web-security'); // Disable web security to allow unsafe content
+app.commandLine.appendSwitch('allow-running-insecure-content');
+app.commandLine.appendSwitch('disable-features', 'VizDisplayCompositor'); // Disable some features that might cause issues
+app.commandLine.appendSwitch('no-sandbox'); // Disable sandbox for better compatibility
+
+// const FRONTEND_URL = 'https://64.71.179.10/';
+const FRONTEND_URL = 'http://localhost:3000/';
 const OPEN_DEVTOOLS = process.env.ELECTRON_DEVTOOLS === '1';
 const JOB_WINDOW_PARTITION = 'persist:smartwork-jobview';
 
@@ -156,6 +162,14 @@ app.on('web-contents-created', (_event, contents) => {
   attachWebviewPopupHandler(contents);
 });
 
+// Handle certificate errors (allow all insecure certificates)
+app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
+  // Allow ALL insecure certificates (for development/testing)
+  event.preventDefault();
+  callback(true); // Always allow the certificate
+  console.log('[electron] Allowed certificate error for:', url);
+});
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1600,
@@ -167,6 +181,8 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       webviewTag: true,
+      webSecurity: false, // Disable web security to allow unsafe content
+      allowRunningInsecureContent: true, // Allow insecure content to run
     },
   });
   mainWindow = win;
@@ -185,13 +201,84 @@ function createWindow() {
     return { action: 'deny' };
   });
 
-  // Always load from localhost:3000
-  console.log(`[electron] loading frontend: ${FRONTEND_URL}`);
-  win.loadURL(FRONTEND_URL).catch((err) => {
-    console.error('[electron] failed to load frontend:', err);
-    // Show window even if load fails
-    win.show();
+  // Retry logic for failed loads
+  let retryCount = 0;
+  const maxRetries = 5;
+  const retryDelay = 3000; // 3 seconds
+  let isRetrying = false;
+  let loadSuccess = false;
+
+  function loadURLWithRetry() {
+    if (isRetrying) return; // Prevent concurrent retries
+    if (loadSuccess) return; // Don't retry if already loaded
+    
+    isRetrying = true;
+    console.log(`[electron] loading frontend (attempt ${retryCount + 1}/${maxRetries + 1}): ${FRONTEND_URL}`);
+    
+    win.loadURL(FRONTEND_URL, {
+      extraHeaders: 'pragma: no-cache\n',
+      userAgent: win.webContents.getUserAgent() + ' Electron',
+    }).catch((err) => {
+      console.error('[electron] failed to load frontend:', err);
+      console.error('[electron] Error details:', err.message, err.stack);
+      isRetrying = false;
+      
+      // Retry if we haven't exceeded max retries
+      if (retryCount < maxRetries) {
+        retryCount++;
+        console.log(`[electron] Retrying in ${retryDelay}ms...`);
+        setTimeout(() => {
+          isRetrying = false;
+          loadURLWithRetry();
+        }, retryDelay);
+      } else {
+        console.error('[electron] Max retries reached. Showing window anyway.');
+        win.show();
+      }
+    });
+  }
+
+  // Add error handlers for better debugging
+  win.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    console.error('[electron] Failed to load:', {
+      errorCode,
+      errorDescription,
+      url: validatedURL,
+      isMainFrame,
+    });
+    
+    // Only retry on main frame failures and if not already retrying
+    if (isMainFrame && errorCode === -2 && !isRetrying && !loadSuccess && retryCount < maxRetries) {
+      retryCount++;
+      isRetrying = true;
+      console.log(`[electron] Main frame failed, retrying in ${retryDelay}ms... (attempt ${retryCount}/${maxRetries + 1})`);
+      setTimeout(() => {
+        isRetrying = false;
+        loadURLWithRetry();
+      }, retryDelay);
+    } else if (isMainFrame && retryCount >= maxRetries) {
+      console.error('[electron] Max retries reached for main frame. Page may be partially loaded.');
+    }
   });
+
+  win.webContents.on('did-finish-load', () => {
+    console.log('[electron] Page loaded successfully');
+    loadSuccess = true;
+    retryCount = 0; // Reset retry count on success
+    isRetrying = false;
+  });
+
+  win.webContents.on('page-title-updated', (event, title) => {
+    console.log('[electron] Page title:', title);
+  });
+
+  // Handle console messages from the page
+  win.webContents.on('console-message', (event, level, message, line, sourceId) => {
+    console.log(`[page-console ${level}]:`, message);
+  });
+
+  // Load the frontend URL with retry
+  loadURLWithRetry();
 
   // Show window when ready
   win.once('ready-to-show', () => {
